@@ -22,7 +22,7 @@ from .common import test_closed_group
 from ..predicates.sets import (IntegerPredicate, RationalPredicate,
     IrrationalPredicate, RealPredicate, ExtendedRealPredicate,
     HermitianPredicate, ComplexPredicate, ImaginaryPredicate,
-    AntihermitianPredicate, AlgebraicPredicate)
+    AntihermitianPredicate, AlgebraicPredicate, TranscendentalPredicate)
 
 
 # IntegerPredicate
@@ -753,7 +753,39 @@ def _(expr, assumptions):
 
 @AlgebraicPredicate.register_many(Add, Mul) # type:ignore
 def _(expr, assumptions):
-    return test_closed_group(expr, assumptions, Q.algebraic)
+    closed_group = test_closed_group(expr, assumptions, Q.algebraic)
+    if closed_group is not None:
+        return closed_group
+
+    def recursive_check(transcendental_num, other_transcendental, expression):
+        if expression.is_Atom:
+            if expression.equals(other_transcendental):
+                return None
+
+            expression_transcendental = expression.equals(transcendental_num)
+            expression_rational = ask(Q.rational(expression))
+            if expression_transcendental is None or expression_rational is None:
+                return None
+            elif expression_transcendental | expression_rational:
+                return True
+            else:
+                return False
+
+        args_transcendental = True
+        for arg in expression.args:
+            arg_check = recursive_check(transcendental_num, other_transcendental, arg)
+            if arg_check is None:
+                args_transcendental = None
+                break
+            args_transcendental = args_transcendental | arg_check
+        return args_transcendental
+
+    polynomial_pi = recursive_check(pi, E, expr)
+    polynomial_E = recursive_check(E, pi, expr)
+    if polynomial_pi or polynomial_E:
+        return False
+    else:
+        return closed_group
 
 @AlgebraicPredicate.register(Pow) # type:ignore
 def _(expr, assumptions):
@@ -775,6 +807,11 @@ def _(expr, assumptions):
         # If the base is algebraic and not equal to 0 or 1, and the exponent
         # is irrational,then the result is transcendental.
         if ask(Q.ne(expr.base,0) & Q.ne(expr.base,1)) and exp_rational is False:
+            return False
+
+    exp_integer = ask(Q.integer(expr.exp), assumptions)
+    if base_algebraic is False and exp_integer:
+        if expr.exp > 0:
             return False
 
 @AlgebraicPredicate.register(Rational) # type:ignore
@@ -804,3 +841,37 @@ def _(expr, assumptions):
     x = expr.args[0]
     if ask(Q.algebraic(x), assumptions):
         return ask(~Q.nonzero(x - 1), assumptions)
+
+
+# TranscendentalPredicate
+
+@TranscendentalPredicate.register_many(Exp1, Pi)
+def _(expr, assumptions):
+    return True
+
+@TranscendentalPredicate.register_many(AlgebraicNumber, TribonacciConstant,
+    Infinity, ImaginaryUnit, ComplexInfinity, GoldenRatio, NegativeInfinity)
+def _(expr, assumptions):
+    return False
+
+@TranscendentalPredicate.register(Float)
+def _(expr, assumptions):
+    return None
+
+@TranscendentalPredicate.register(Expr)
+def _(expr, assumptions):
+    ret = expr.is_transcendental
+    if ret is not None:
+        return ret
+
+    is_complex = ask(Q.complex(expr), assumptions)
+    if is_complex:
+        is_algebraic = ask(Q.algebraic(expr), assumptions)
+        if is_algebraic is None:
+            return None
+        return not is_algebraic
+    return is_complex
+
+@TranscendentalPredicate.register(NaN)
+def _(expr, assumptions):
+    return None
